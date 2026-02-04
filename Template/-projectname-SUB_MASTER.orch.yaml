@@ -1,0 +1,232 @@
+type: "orchestration"
+version: "1.0"
+pipeline:
+  components:
+    Start Job:
+      type: "start"
+      transitions:
+        unconditional:
+        - "Read from Bypass Table"
+      skipped: false
+      parameters:
+        componentName: "Start Job"
+    Check if job has not yet run:
+      type: "if"
+      transitions:
+        failure:
+        - "Or 0"
+        "true":
+        - "Orc1"
+        "false":
+        - "End Success (Already Run)"
+      skipped: false
+      parameters:
+        componentName: "Check if job has not yet run"
+        mode: "Simple"
+        condition:
+        - - "load_typ"
+          - "Is"
+          - "Equal to"
+          - "N"
+        combineConditions: "And"
+    Read from Bypass Table:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Check if job has not yet run"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Read from Bypass Table"
+        mode: "Advanced"
+        query: |-
+          SELECT LOAD_TYP FROM STAGE_DB${env_version}.SYS.${bypass_name}
+          WHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml', '')}'
+        scalarVariableMapping:
+        - - "load_typ"
+          - "LOAD_TYP"
+    Update Bypass:
+      type: "sql-script"
+      transitions:
+        failure:
+        - "Or 0"
+        unconditional:
+        - "End Success"
+      skipped: false
+      parameters:
+        componentName: "Update Bypass"
+        sqlScript: |-
+          UPDATE STAGE_DB${env_version}.SYS.${bypass_name}
+          SET LOAD_TYP = 'Y', RUN_DT = '${backload_ts}'
+          WHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml', '')}'
+    End Failure:
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure"
+    End Success:
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success"
+    End Success (Already Run):
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success (Already Run)"
+    Or 0:
+      type: "or"
+      transitions:
+        unconditional:
+        - "End Failure"
+      skipped: false
+      parameters:
+        componentName: "Or 0"
+    Orc2:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Orc3"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Orc2"
+        orchestrationJob: "Template/ORCHESTRATION_TEMPLATE"
+        setScalarVariables:
+        setGridVariables:
+    Orc3:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Orc4"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Orc3"
+        orchestrationJob: "Template/ORCHESTRATION_TEMPLATE"
+        setScalarVariables:
+        setGridVariables:
+    Orc1:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Orc2"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Orc1"
+        orchestrationJob: "Template/ORCHESTRATION_TEMPLATE"
+        setScalarVariables:
+        setGridVariables:
+    Orc5:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Update Bypass"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Orc5"
+        orchestrationJob: "Template/ORCHESTRATION_TEMPLATE"
+        setScalarVariables:
+        setGridVariables:
+    Orc4:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Orc5"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Orc4"
+        orchestrationJob: "Template/ORCHESTRATION_TEMPLATE"
+        setScalarVariables:
+        setGridVariables:
+  variables:
+    load_typ:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    job_name:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: "project_sub_master"
+design:
+  components:
+    Start Job:
+      position:
+        x: -80
+        "y": 0
+      tempMetlId: 1257051
+    Check if job has not yet run:
+      position:
+        x: 243
+        "y": 1
+      tempMetlId: 1257053
+    Read from Bypass Table:
+      position:
+        x: 76
+        "y": -1
+      tempMetlId: 1257054
+    Update Bypass:
+      position:
+        x: 1040
+        "y": 160
+      tempMetlId: 1257074
+    End Failure:
+      position:
+        x: 1200
+        "y": 80
+      tempMetlId: 1257075
+    End Success:
+      position:
+        x: 1200
+        "y": 160
+      tempMetlId: 1257077
+    End Success (Already Run):
+      position:
+        x: 1200
+        "y": 0
+      tempMetlId: 1257078
+    Or 0:
+      position:
+        x: 800
+        "y": 80
+      tempMetlId: 1257079
+    Orc2:
+      position:
+        x: 400
+        "y": 160
+      tempMetlId: 1257254
+    Orc3:
+      position:
+        x: 560
+        "y": 160
+      tempMetlId: 1257257
+    Orc1:
+      position:
+        x: 244
+        "y": 158
+      tempMetlId: 1257278
+    Orc5:
+      position:
+        x: 880
+        "y": 160
+      tempMetlId: 1257285
+    Orc4:
+      position:
+        x: 736
+        "y": 160
+      tempMetlId: 1257298

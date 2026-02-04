@@ -1,0 +1,689 @@
+type: "orchestration"
+version: "1.0"
+pipeline:
+  components:
+    End Failure (Bypass):
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure (Bypass)"
+    Update Bypass Table:
+      type: "sql-script"
+      transitions:
+        success:
+        - "Send Email (Successful Run)"
+        failure:
+        - "Or (Project Failure)"
+      skipped: false
+      parameters:
+        componentName: "Update Bypass Table"
+        sqlScript: "UPDATE STAGE_DB${env_version}.SYS.${bypass_name}\nSET LOAD_TYP\
+          \ = 'Y', RUN_DT = '${backload_ts}'\nWHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' "
+    Send Email (Successful Re-Run):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Success (Re-Run)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Successful Re-Run)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Re-Run Success: ${project_name}"
+        message: "The Master Orchestration for ${project_name} has re-run successfully.\
+          \ \n"
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    Send Email (Run Failure):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Failure"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Run Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Failure: ${project_name}"
+        message: "An error occurred when attempting to run the ${project_name} project. "
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    Reset Bypass Table:
+      type: "sql-script"
+      transitions:
+        success:
+        - "Sub Master"
+        failure:
+        - "Or (Project Failure)"
+      skipped: false
+      parameters:
+        componentName: "Reset Bypass Table"
+        sqlScript: |-
+          UPDATE STAGE_DB${env_version}.SYS.${bypass_name}
+          SET LOAD_TYP = 'N', RUN_DT = NULL
+    If Jobs Remaining:
+      type: "if"
+      transitions:
+        failure:
+        - "Or (Main Master General Failure 2)"
+        "true":
+        - "Reset Bypass Table"
+        "false":
+        - "Sub Master (Re-Run)"
+      skipped: false
+      parameters:
+        componentName: "If Jobs Remaining"
+        mode: "Simple"
+        condition:
+        - - "load_typ_count"
+          - "Is"
+          - "Equal to"
+          - "0"
+        combineConditions: "And"
+    Get Bypass Value:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "If Jobs Remaining"
+        failure:
+        - "Or (Main Master General Failure 2)"
+      skipped: false
+      parameters:
+        componentName: "Get Bypass Value"
+        mode: "Advanced"
+        query: |-
+          SELECT COUNT(*) FROM STAGE_DB${env_version}.SYS.${bypass_name}
+          WHERE LOAD_TYP = 'N' AND RUN_DT IS NULL
+        scalarVariableMapping:
+        - - "load_typ_count"
+          - "COUNT(*)"
+    Start Master Job:
+      type: "start"
+      transitions:
+        unconditional:
+        - "Count Recent Failures (Audit Log)"
+      skipped: false
+      parameters:
+        componentName: "Start Master Job"
+    Send Email (Re-Run Failure):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Failure (Re-run)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Re-Run Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Re-Run Failure: ${project_name}"
+        message: "An error occurred when attempting to re-run the ${project_name}\
+          \ project. "
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    Send Email (Bypass Failure):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Failure (Bypass)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Bypass Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Failure: ${project_name} - Main Master Failure"
+        message: "An error occurred when attempting to run ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} in the ${project_name} project. \n\nPlease review the ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} job in Matillion."
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    End Failure (Re-run):
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure (Re-run)"
+    Sub Master:
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Update Bypass Table"
+        failure:
+        - "Or (Project Failure)"
+      skipped: false
+      parameters:
+        componentName: "Sub Master"
+        orchestrationJob: "Template/-projectname-SUB_MASTER"
+        setScalarVariables:
+        setGridVariables:
+    End Failure:
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure"
+    Send Email (Successful Run):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Success"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Successful Run)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Success: ${project_name}"
+        message: "The Master Orchestration for ${project_name} has run successfully.\
+          \ \n"
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    End Success (Re-Run):
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success (Re-Run)"
+    End Success:
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success"
+    Sub Master (Re-Run):
+      type: "run-orchestration"
+      transitions:
+        success:
+        - "Update Bypass Table (Re-Run)"
+        failure:
+        - "Or (Re-Run Failure)"
+      skipped: false
+      parameters:
+        componentName: "Sub Master (Re-Run)"
+        orchestrationJob: "Template/-projectname-SUB_MASTER"
+        setScalarVariables:
+        setGridVariables:
+    Update Bypass Table (Re-Run):
+      type: "sql-script"
+      transitions:
+        success:
+        - "Send Email (Successful Re-Run)"
+        failure:
+        - "Or (Re-Run Failure)"
+      skipped: false
+      parameters:
+        componentName: "Update Bypass Table (Re-Run)"
+        sqlScript: "UPDATE STAGE_DB${env_version}.SYS.${bypass_name}\nSET LOAD_TYP\
+          \ = 'Y', RUN_DT = '${backload_ts}'\nWHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' "
+    Generate Backload_DT:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Get Bypass Value"
+        failure:
+        - "Or (Main Master General Failure 1)"
+      skipped: false
+      parameters:
+        componentName: "Generate Backload_DT"
+        mode: "Advanced"
+        query: |+
+          --SELECT TO_TIMESTAMP('2024-01-01', 'yyyy-mm-dd') AS BACKLOAD_TS, DATE('2024-01-01') AS BACKLOAD_DT
+
+          SELECT CURRENT_TIMESTAMP AS BACKLOAD_TS, DATE(GETDATE()) AS BACKLOAD_DT
+
+        scalarVariableMapping:
+        - - "backload_dt"
+          - "BACKLOAD_DT"
+        - - "backload_ts"
+          - "BACKLOAD_TS"
+    Count Recent Failures (Audit Log):
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Did last run fail?"
+        failure:
+        - "Or (Main Master General Failure 1)"
+      skipped: false
+      parameters:
+        componentName: "Count Recent Failures (Audit Log)"
+        mode: "Advanced"
+        query: "SELECT COUNT(*) AS FAILURE_COUNT /* MIN(DATE(TASK_END_TIME)) AS FIRST_FAILURE\
+          \ */\nFROM AFH_LAKE_DB${env_version}.SYS.LAKE_SYS_DPC_AUDIT\nWHERE DATE(TASK_END_TIME)\
+          \ > (\n\tSELECT MAX(DATE(TASK_END_TIME)) AS LAST_SUCCESS \n  \tFROM AFH_LAKE_DB${env_version}.SYS.LAKE_SYS_DPC_AUDIT\n\
+          \tWHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' \n  \tAND UPPER(TASK_COMPONENT_NAME) LIKE '%END%' \n  \tAND UPPER(TASK_COMPONENT_NAME)\
+          \ LIKE '%SUCCESS%'\n)\nAND JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' \nAND UPPER(TASK_COMPONENT_NAME) LIKE '%END%' \nAND UPPER(TASK_COMPONENT_NAME)\
+          \ LIKE '%FAILURE%'"
+        scalarVariableMapping:
+        - - "failure_count"
+          - "FAILURE_COUNT"
+    Did last run fail?:
+      type: "if"
+      transitions:
+        failure:
+        - "Or (Main Master General Failure 1)"
+        "true":
+        - "Generate Backload_DT"
+        "false":
+        - "First Failure Date (Audit Log)"
+      skipped: false
+      parameters:
+        componentName: "Did last run fail?"
+        mode: "Simple"
+        condition:
+        - - "failure_count"
+          - "Is"
+          - "Equal to"
+          - "0"
+        combineConditions: "And"
+    First Failure Date (Audit Log):
+      type: "query-to-scalar"
+      transitions:
+        unconditional:
+        - "Send Email (Previous Failure)"
+      skipped: false
+      parameters:
+        componentName: "First Failure Date (Audit Log)"
+        mode: "Advanced"
+        query: "SELECT MIN(DATE(TASK_END_TIME)) AS FIRST_FAILURE\nFROM AFH_LAKE_DB${env_version}.SYS.LAKE_SYS_DPC_AUDIT\n\
+          WHERE DATE(TASK_END_TIME) > (\n\tSELECT MAX(DATE(TASK_END_TIME)) AS LAST_SUCCESS\
+          \ \n  \tFROM AFH_LAKE_DB${env_version}.SYS.LAKE_SYS_DPC_AUDIT\n\tWHERE JOB_NAME\
+          \ = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' \n  \tAND UPPER(TASK_COMPONENT_NAME) LIKE '%END%' \n  \tAND UPPER(TASK_COMPONENT_NAME)\
+          \ LIKE '%SUCCESS%'\n)\nAND JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' \nAND UPPER(TASK_COMPONENT_NAME) LIKE '%END%' \nAND UPPER(TASK_COMPONENT_NAME)\
+          \ LIKE '%FAILURE%'"
+        scalarVariableMapping:
+        - - "first_failure_date"
+          - "FIRST_FAILURE"
+    Send Email (Previous Failure):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Failure (Previous Failure Detected)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Previous Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Halted: ${project_name} - Failure on Previous Run"
+        message: "One or more failures on previous runs of ${project_name} have been\
+          \ detected.\n\nThe first failure was on ${first_failure_date} and ${failure_count}\
+          \ manual runs of the pipeline are required to amend this. \n\nPlease review\
+          \ and re-run ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} using the backload_dt component. Required re-run dates can be found\
+          \ on AFH_LAKE_DB${env_version}.SYS.LAKE_SYS_DPC_AUDIT. "
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    End Failure (Previous Failure Detected):
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure (Previous Failure Detected)"
+    Or (Main Master General Failure 1):
+      type: "or"
+      transitions:
+        unconditional:
+        - "Or (Main Master General Failure 2)"
+      parameters:
+        componentName: "Or (Main Master General Failure 1)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Or (Main Master General Failure 2):
+      type: "or"
+      transitions:
+        unconditional:
+        - "Send Email (Bypass Failure)"
+      parameters:
+        componentName: "Or (Main Master General Failure 2)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Or (Project Failure):
+      type: "or"
+      transitions:
+        unconditional:
+        - "Send Email (Run Failure)"
+      skipped: false
+      parameters:
+        componentName: "Or (Project Failure)"
+    Or (Re-Run Failure):
+      type: "or"
+      transitions:
+        unconditional:
+        - "Send Email (Re-Run Failure)"
+      skipped: false
+      parameters:
+        componentName: "Or (Re-Run Failure)"
+  variables:
+    first_failure_date:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    job_name:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: "project_main_master"
+    load_typ_count:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "COPIED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    failure_count:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    dep_run_today:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    dep_load_typ:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+design:
+  components:
+    End Failure (Bypass):
+      position:
+        x: 620
+        "y": -290
+      tempMetlId: 1254112
+    Update Bypass Table:
+      position:
+        x: 780
+        "y": 170
+      tempMetlId: 1254114
+    Send Email (Successful Re-Run):
+      position:
+        x: 1020
+        "y": -40
+      tempMetlId: 1254115
+    Send Email (Run Failure):
+      position:
+        x: 1020
+        "y": 380
+      tempMetlId: 1254118
+    Reset Bypass Table:
+      position:
+        x: 460
+        "y": 170
+      tempMetlId: 1254120
+    If Jobs Remaining:
+      position:
+        x: 190
+        "y": -40
+      tempMetlId: 1254121
+    Get Bypass Value:
+      position:
+        x: 20
+        "y": -40
+      tempMetlId: 1254122
+    Start Master Job:
+      position:
+        x: -730
+        "y": -40
+      tempMetlId: 1254123
+    Send Email (Re-Run Failure):
+      position:
+        x: 1020
+        "y": -290
+      tempMetlId: 1254124
+    Send Email (Bypass Failure):
+      position:
+        x: 460
+        "y": -290
+      tempMetlId: 1254125
+    End Failure (Re-run):
+      position:
+        x: 1200
+        "y": -290
+      tempMetlId: 1254126
+    Sub Master:
+      position:
+        x: 620
+        "y": 170
+      tempMetlId: 1254127
+    End Failure:
+      position:
+        x: 1210
+        "y": 380
+      tempMetlId: 1254160
+    Send Email (Successful Run):
+      position:
+        x: 1020
+        "y": 170
+      tempMetlId: 1254161
+    End Success (Re-Run):
+      position:
+        x: 1200
+        "y": -40
+      tempMetlId: 1254162
+    End Success:
+      position:
+        x: 1200
+        "y": 170
+      tempMetlId: 1254164
+    Sub Master (Re-Run):
+      position:
+        x: 620
+        "y": -40
+      tempMetlId: 1254168
+    Update Bypass Table (Re-Run):
+      position:
+        x: 780
+        "y": -40
+      tempMetlId: 1254170
+    Generate Backload_DT:
+      position:
+        x: -190
+        "y": -40
+      tempMetlId: 2500327
+    Count Recent Failures (Audit Log):
+      position:
+        x: -560
+        "y": -40
+      tempMetlId: 3638442
+    Did last run fail?:
+      position:
+        x: -380
+        "y": -40
+      tempMetlId: 3639300
+    First Failure Date (Audit Log):
+      position:
+        x: -190
+        "y": 160
+      tempMetlId: 3639483
+    Send Email (Previous Failure):
+      position:
+        x: 20
+        "y": 160
+      tempMetlId: 3639602
+    End Failure (Previous Failure Detected):
+      position:
+        x: 190
+        "y": 160
+      tempMetlId: 3639635
+    Or (Main Master General Failure 1):
+      position:
+        x: -310
+        "y": -290
+      tempMetlId: 3639637
+    Or (Main Master General Failure 2):
+      position:
+        x: 170
+        "y": -290
+      tempMetlId: 3639636
+    Or (Project Failure):
+      position:
+        x: 680
+        "y": 380
+      tempMetlId: 1254169
+    Or (Re-Run Failure):
+      position:
+        x: 780
+        "y": -290
+      tempMetlId: 1254171
+  notes:
+    "1254132":
+      position:
+        x: 390
+        "y": -140
+      size:
+        height: 187
+        width: 522
+      theme: "yellow"
+      content: "Project has previously run unsuccessfully. If failure was on same\
+        \ date as run date, resuming from previously failed step."
+    "1254133":
+      position:
+        x: 390
+        "y": -340
+      size:
+        height: 147
+        width: 338
+      theme: "red"
+      content: "Failure to Run (Bypass Table Error)"
+    "1254136":
+      position:
+        x: 390
+        "y": 100
+      size:
+        height: 168
+        width: 516
+      theme: "green"
+      content: "Run Whole Project"
+    "1254137":
+      position:
+        x: 950
+        "y": -140
+      size:
+        height: 191
+        width: 398
+      theme: "green"
+      content: "Successful Re-Run"
+    "1254139":
+      position:
+        x: 950
+        "y": -340
+      size:
+        height: 141
+        width: 398
+      theme: "red"
+      content: "Failure to Re-Run"
+    "1254141":
+      position:
+        x: 960
+        "y": 320
+      size:
+        height: 171
+        width: 388
+      theme: "red"
+      content: "Failure to Run"
+    "1254142":
+      position:
+        x: 950
+        "y": 90
+      size:
+        height: 181
+        width: 398
+      theme: "green"
+      content: "Successful Run"
+    "3640536":
+      position:
+        x: -310
+        "y": 110
+      size:
+        height: 157
+        width: 614
+      theme: "red"
+      content: "Previous Run Failed"
+    "3640635":
+      position:
+        x: -250
+        "y": -110
+      size:
+        height: 163
+        width: 181
+      theme: "yellow"
+      content: "**Re-Run From Here**"
+    "3640636":
+      position:
+        x: -1230
+        "y": -550
+      size:
+        height: 468
+        width: 730
+      theme: "yellow"
+      content: "## Remember to populate your project variables!\n\n**Populate the\
+        \ following:**\n> **bypass_name** - the table name of your project's bypass\
+        \ table, this should sit in STAGE_DB${env_version}.SYS schema. If it does\
+        \ not, then read and write bypass table components across the whole project\
+        \ will require alteration.\n\n> **dep_bypass** *(dependent projects only)*\
+        \ - the bypass table name of another project which should have its run completed\
+        \ before this project begins its own run. This should also sit in the STAGE_DB${env_version}.SYS\
+        \ schema, otherwise the \"Check Dependent Bypass\" component will require\
+        \ alteration. \n\n> **email** *(DEV and TEST only)* - to ensure you get error\
+        \ emails when developing or testing, add your email as the default value.\
+        \ The prod default value should be not be changed. \n\n> **project_name**\
+        \ - the name of your project. If this isn't changed, error messages will identify\
+        \ a failure with the project template!\n\n**Do not change the following project\
+        \ variables!!**\n- backload_dt (the pipeline will populate this)\n- backload_ts\
+        \ (the pipeline will populate this)\n- env_version (already set up to access\
+        \ the three Snowflake environments)"
