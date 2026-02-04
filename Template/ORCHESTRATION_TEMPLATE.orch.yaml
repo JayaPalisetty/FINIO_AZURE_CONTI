@@ -1,0 +1,246 @@
+type: "orchestration"
+version: "1.0"
+pipeline:
+  components:
+    Start Job:
+      type: "start"
+      transitions:
+        unconditional:
+        - "Begin"
+      skipped: false
+      parameters:
+        componentName: "Start Job"
+    Read from Bypass Table:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Check if job has not yet run"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Read from Bypass Table"
+        mode: "Advanced"
+        query: "SELECT LOAD_TYP FROM STAGE_DB${env_version}.SYS.${bypass_name}\nWHERE\
+          \ JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' "
+        scalarVariableMapping:
+        - - "load_typ"
+          - "LOAD_TYP"
+    Check if job has not yet run:
+      type: "if"
+      transitions:
+        failure:
+        - "Or 0"
+        "true":
+        - "Run Transformation 0"
+        "false":
+        - "Commit (Already Run)"
+      skipped: false
+      parameters:
+        componentName: "Check if job has not yet run"
+        mode: "Simple"
+        condition:
+        - - "load_typ"
+          - "Is"
+          - "Equal to"
+          - "N"
+        combineConditions: "And"
+    End Failure:
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure"
+    Update Bypass:
+      type: "sql-script"
+      transitions:
+        success:
+        - "Commit (Run Successfully)"
+        failure:
+        - "Or 0"
+      skipped: false
+      parameters:
+        componentName: "Update Bypass"
+        sqlScript: "UPDATE STAGE_DB${env_version}.SYS.${bypass_name}\nSET LOAD_TYP\
+          \ = 'Y', RUN_DT = '${backload_ts}'\nWHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' "
+    Or 0:
+      type: "or"
+      transitions:
+        unconditional:
+        - "Send Email (Failure)"
+      skipped: false
+      parameters:
+        componentName: "Or 0"
+    End Success (Already Run):
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success (Already Run)"
+    End Success:
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success"
+    Send Email (Failure):
+      type: "send-email"
+      transitions:
+        success:
+        - "Rollback"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Job Failure: ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} from ${project_name}"
+        message: "An error occured when running ${project_name}. \n\nPlease review\
+          \ the following job: ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}. \n\n${detailed_error}"
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    Run Transformation 0:
+      type: "run-transformation"
+      transitions:
+        success:
+        - "Update Bypass"
+      skipped: false
+      parameters:
+        componentName: "Run Transformation 0"
+        transformationJob: "Template/null"
+        setScalarVariables:
+        setGridVariables:
+    Begin:
+      type: "begin"
+      transitions:
+        success:
+        - "Read from Bypass Table"
+      parameters:
+        componentName: "Begin"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Commit (Already Run):
+      type: "commit"
+      transitions:
+        success:
+        - "End Success (Already Run)"
+      parameters:
+        componentName: "Commit (Already Run)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Commit (Run Successfully):
+      type: "commit"
+      transitions:
+        success:
+        - "End Success"
+      parameters:
+        componentName: "Commit (Run Successfully)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Rollback:
+      type: "rollback"
+      transitions:
+        success:
+        - "End Failure"
+      parameters:
+        componentName: "Rollback"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+  variables:
+    load_typ:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    job_name:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: "orc_job_name"
+design:
+  components:
+    Start Job:
+      position:
+        x: -240
+        "y": 0
+      tempMetlId: 554215
+    Read from Bypass Table:
+      position:
+        x: 76
+        "y": -1
+      tempMetlId: 554266
+    Check if job has not yet run:
+      position:
+        x: 243
+        "y": 1
+      tempMetlId: 554509
+    End Failure:
+      position:
+        x: 880
+        "y": 80
+      tempMetlId: 554541
+    Update Bypass:
+      position:
+        x: 560
+        "y": 160
+      tempMetlId: 554564
+    Or 0:
+      position:
+        x: 400
+        "y": 80
+      tempMetlId: 554611
+    End Success (Already Run):
+      position:
+        x: 880
+        "y": 0
+      tempMetlId: 554631
+    End Success:
+      position:
+        x: 880
+        "y": 160
+      tempMetlId: 554643
+    Send Email (Failure):
+      position:
+        x: 563
+        "y": 82
+      tempMetlId: 554720
+    Run Transformation 0:
+      position:
+        x: 242
+        "y": 153
+      tempMetlId: 1252624
+    Begin:
+      position:
+        x: -80
+        "y": 0
+      tempMetlId: 1252625
+    Commit (Already Run):
+      position:
+        x: 720
+        "y": 0
+      tempMetlId: 1252626
+    Commit (Run Successfully):
+      position:
+        x: 720
+        "y": 160
+      tempMetlId: 1252627
+    Rollback:
+      position:
+        x: 720
+        "y": 80
+      tempMetlId: 1252628

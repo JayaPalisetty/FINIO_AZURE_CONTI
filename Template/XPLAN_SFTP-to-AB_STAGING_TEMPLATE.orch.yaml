@@ -1,0 +1,571 @@
+type: "orchestration"
+version: "1.0"
+pipeline:
+  components:
+    Read from Bypass Table:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Check if job has not yet run"
+        failure:
+        - "Or (Error)"
+      skipped: false
+      parameters:
+        componentName: "Read from Bypass Table"
+        mode: "Advanced"
+        query: |-
+          SELECT LOAD_TYP FROM STAGE_DB${env_version}.SYS.${bypass_name}
+          WHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml', '')}'
+        scalarVariableMapping:
+        - - "load_typ"
+          - "LOAD_TYP"
+    Check if job has not yet run:
+      type: "if"
+      transitions:
+        failure:
+        - "Or (Error)"
+        "true":
+        - "Get File Date"
+        "false":
+        - "Commit (Already Run)"
+      skipped: false
+      parameters:
+        componentName: "Check if job has not yet run"
+        mode: "Simple"
+        condition:
+        - - "load_typ"
+          - "Is"
+          - "Equal to"
+          - "N"
+        combineConditions: "And"
+    Send Email (Failure):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "Rollback (Failure)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (Failure)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Job Failure: ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} from ${project_name}"
+        message: "An error occured when running ${project_name}. \n\nPlease review\
+          \ the following job: ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}.\n\n${detailed_error}"
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP Email Service Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    End Success (Already Run):
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success (Already Run)"
+    Azure Blob to Snowflake STG Table:
+      type: "azure-blob-storage-load"
+      transitions:
+        success:
+        - "Update Bypass"
+        failure:
+        - "Or (Error)"
+      skipped: false
+      parameters:
+        componentName: "Azure Blob to Snowflake STG Table"
+        stage: "[Custom]"
+        authentication: "Credentials"
+        azureStorageLocation: "azure://<account>/<container>/<path>"
+        pattern: ".*"
+        warehouse: "[Environment Default]"
+        database: "STAGE_DB${env_version}"
+        schema: "[Environment Default]"
+        targetTable: ""
+        loadColumns:
+        format: "[Custom]"
+        fileType: "CSV"
+        compression: "AUTO"
+        recordDelimiter: ""
+        fieldDelimiter: ""
+        skipHeader: "1"
+        skipBlankLines: "False"
+        dateFormat: ""
+        timeFormat: ""
+        timestampFormat: ""
+        escape: ""
+        escapeUnenclosedField: ""
+        trimSpace: "True"
+        fieldOptionallyEnclosed: "\""
+        nullIf:
+        errorOnColumnCountMismatch: "False"
+        emptyFieldAsNull: "True"
+        replaceInvalidCharacters: "False"
+        encodingType: "ISO88591"
+        onError: "Abort Statement"
+        sizeLimitB: ""
+        purgeFiles: "True"
+        truncateColumns: "False"
+        forceLoad: "True"
+    Truncate Table:
+      type: "truncate-table"
+      transitions:
+        success:
+        - "Azure Blob to Snowflake STG Table"
+        failure:
+        - "Or (Error)"
+      skipped: false
+      parameters:
+        componentName: "Truncate Table"
+        warehouse: "[Environment Default]"
+        database: "STAGE_DB${env_version}"
+        schema: "[Environment Default]"
+        targetTable:
+    Start Job:
+      type: "start"
+      transitions:
+        unconditional:
+        - "Begin"
+      skipped: false
+      parameters:
+        componentName: "Start Job"
+    Or (Error):
+      type: "or"
+      transitions:
+        unconditional:
+        - "Send Email (Failure)"
+      skipped: false
+      parameters:
+        componentName: "Or (Error)"
+    End Success:
+      type: "end-success"
+      skipped: false
+      parameters:
+        componentName: "End Success"
+    End Failure:
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure"
+    Update Bypass:
+      type: "sql-script"
+      transitions:
+        success:
+        - "Commit (Run Successfully)"
+        failure:
+        - "Or (Error)"
+      skipped: false
+      parameters:
+        componentName: "Update Bypass"
+        sqlScript: "UPDATE STAGE_DB${env_version}.SYS.${bypass_name}\nSET LOAD_TYP\
+          \ = 'Y', RUN_DT = '${backload_ts}'\nWHERE JOB_NAME = '${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}' "
+    End Failure (File Not Found):
+      type: "end-failure"
+      skipped: false
+      parameters:
+        componentName: "End Failure (File Not Found)"
+    Send Email (File Not Found):
+      type: "send-email"
+      transitions:
+        unconditional:
+        - "End Failure (File Not Found)"
+      skipped: false
+      parameters:
+        componentName: "Send Email (File Not Found)"
+        toRecipients:
+        - - "${email}"
+        ccRecipients:
+        subject: "Job Failure: File Not Found - ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')} from ${project_name}"
+        message: "An error occured when running ${project_name}. \n\nA file could\
+          \ not be found when attempting to load from SFTP during job: ${(sysvar.thisPipeline.fullName).split('/').pop().replace('.orch.yaml',\
+          \ '')}. \n\n${detailed_error}"
+        senderAddress: "matillion.ETL@afhfinancialgroup.uk"
+        replyAddress: ""
+        smtpUsername: "matillion.ETL@afhfinancialgroup.uk"
+        smtpPassword: "SMTP-Email-Service-Account"
+        smtpHostname: "smtp.office365.com"
+        smtpPort: "587"
+        enableSslTls: "No"
+        enableStarttls: "Yes"
+    File Found in SFTP?:
+      type: "if"
+      transitions:
+        failure:
+        - "Or (Error)"
+        "true":
+        - "Retry Archiving File"
+        "false":
+        - "Rollback (Failure) 2"
+      skipped: false
+      parameters:
+        componentName: "File Found in SFTP?"
+        mode: "Simple"
+        condition:
+        - - "filename"
+          - "Not"
+          - "Blank"
+          - ""
+        combineConditions: "And"
+    Main File Transfer to Azure Blob:
+      type: "data-transfer-object"
+      skipped: false
+      parameters:
+        componentName: "Main File Transfer to Azure Blob"
+        sourceType: "SFTP"
+        setHomeDirectoryAsRoot1: "No"
+        sourceUrl6: "sftp://mft.iress.co.uk:22//"
+        sourceUsername3: "uk-xplan-bireporting"
+        sourcePassword3: "SFTP server"
+        sourceSftpKey: ""
+        unpackZipFile: "No"
+        targetType: "Azure Blob Storage"
+        gzipData: "No"
+        targetObjectName: ""
+        blobLocation: "azure://<account>/<container>/<path>"
+    Get File Date:
+      type: "query-to-scalar"
+      transitions:
+        success:
+        - "Retry Main File Transfer"
+        failure:
+        - "Or (Error)"
+      skipped: false
+      parameters:
+        componentName: "Get File Date"
+        mode: "Advanced"
+        query: "SELECT REPLACE('${backload_dt}','-') AS FILEDATE"
+        scalarVariableMapping:
+        - - "filedate"
+          - "FILEDATE"
+    Begin:
+      type: "begin"
+      transitions:
+        success:
+        - "Read from Bypass Table"
+      parameters:
+        componentName: "Begin"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Commit (Already Run):
+      type: "commit"
+      transitions:
+        success:
+        - "End Success (Already Run)"
+      parameters:
+        componentName: "Commit (Already Run)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Commit (Run Successfully):
+      type: "commit"
+      transitions:
+        success:
+        - "End Success"
+      parameters:
+        componentName: "Commit (Run Successfully)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Rollback (Failure):
+      type: "rollback"
+      transitions:
+        unconditional:
+        - "End Failure"
+      parameters:
+        componentName: "Rollback (Failure)"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Rollback (Failure) 2:
+      type: "rollback"
+      transitions:
+        unconditional:
+        - "Send Email (File Not Found)"
+      parameters:
+        componentName: "Rollback (Failure) 2"
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Retry Archiving File:
+      type: "retry"
+      transitions:
+        success:
+        - "Truncate Table"
+        failure:
+        - "Or (Error)"
+      iterationTarget: "Archive File"
+      skipped: false
+      parameters:
+        componentName: "Retry Archiving File"
+        numberOfRetries: "5"
+        retryDelay: "Custom"
+        retryInterval: "1"
+        retryTimeUnit: "Minute"
+    Archive File:
+      type: "data-transfer-object"
+      parameters:
+        componentName: "Archive File"
+        sourceType: "Azure Blob Storage"
+        blobLocation1:
+        unpackZipFile: "No"
+        targetType: "Azure Blob Storage"
+        gzipData: "No"
+        targetObjectName:
+        blobLocation:
+      postProcessing:
+        updateOutputMessage:
+        updateScalarVariables:
+    Retry Main File Transfer:
+      type: "retry"
+      transitions:
+        success:
+        - "File Found in SFTP?"
+        failure:
+        - "Or (Error)"
+      iterationTarget: "Locate Main File (Iterator)"
+      skipped: false
+      parameters:
+        componentName: "Retry Main File Transfer"
+        numberOfRetries: "5"
+        retryDelay: "Custom"
+        retryInterval: "1"
+        retryTimeUnit: "Minute"
+    Locate Main File (Iterator):
+      type: "file-iterator"
+      iterationTarget: "Main File Transfer to Azure Blob"
+      skipped: false
+      parameters:
+        componentName: "Locate Main File (Iterator)"
+        inputDataType: "SFTP"
+        inputDataUrl: "sftp://mft.iress.co.uk:22/"
+        inputDataUrl3: "Yes"
+        username: "uk-xplan-bireporting"
+        password: "SFTP server"
+        key: ""
+        setHomeDirectoryAsRoot: "No"
+        recursive: "No"
+        ignoreHidden: "Yes"
+        maxIterations: "10"
+        filterRegex: ".*"
+        concurrency: "Sequential"
+        variables:
+        - - "filename"
+          - "Filename"
+        breakOnFailure: "Yes"
+  variables:
+    filename:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    load_typ:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+    job_name:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: "sftp_job_name"
+    filedate:
+      metadata:
+        type: "TEXT"
+        description: ""
+        scope: "SHARED"
+        visibility: "PUBLIC"
+      defaultValue: ""
+design:
+  components:
+    Read from Bypass Table:
+      position:
+        x: -140
+        "y": -220
+      tempMetlId: 1508408
+    Check if job has not yet run:
+      position:
+        x: 40
+        "y": -220
+      tempMetlId: 1508409
+    Send Email (Failure):
+      position:
+        x: 1320
+        "y": -40
+      tempMetlId: 1508410
+    End Success (Already Run):
+      position:
+        x: 1670
+        "y": -210
+      tempMetlId: 1508413
+    Azure Blob to Snowflake STG Table:
+      position:
+        x: 1000
+        "y": 140
+      tempMetlId: 1508420
+    Truncate Table:
+      position:
+        x: 820
+        "y": 140
+      tempMetlId: 1508421
+    Start Job:
+      position:
+        x: -500
+        "y": -220
+      tempMetlId: 1508433
+    Or (Error):
+      position:
+        x: 780
+        "y": -40
+      tempMetlId: 1508434
+    End Success:
+      position:
+        x: 1670
+        "y": 140
+      tempMetlId: 1508437
+    End Failure:
+      position:
+        x: 1670
+        "y": -40
+      tempMetlId: 1508438
+    Update Bypass:
+      position:
+        x: 1320
+        "y": 140
+      tempMetlId: 1508439
+    End Failure (File Not Found):
+      position:
+        x: 1000
+        "y": 330
+      tempMetlId: 1508441
+    Send Email (File Not Found):
+      position:
+        x: 820
+        "y": 330
+      tempMetlId: 1508443
+    File Found in SFTP?:
+      position:
+        x: 460
+        "y": 140
+      tempMetlId: 1508444
+    Main File Transfer to Azure Blob:
+      position:
+        x: 400
+        "y": 216
+      tempMetlId: 1508446
+    Get File Date:
+      position:
+        x: 100
+        "y": 140
+      tempMetlId: 2632094
+    Begin:
+      position:
+        x: -320
+        "y": -220
+      tempMetlId: 2632095
+    Commit (Already Run):
+      position:
+        x: 1480
+        "y": -210
+      tempMetlId: 2632096
+    Commit (Run Successfully):
+      position:
+        x: 1490
+        "y": 140
+      tempMetlId: 2632099
+    Rollback (Failure):
+      position:
+        x: 1490
+        "y": -40
+      tempMetlId: 2632097
+    Rollback (Failure) 2:
+      position:
+        x: 640
+        "y": 330
+      tempMetlId: 2632100
+    Retry Archiving File:
+      position:
+        x: 640
+        "y": 120
+      tempMetlId: 2632101
+    Archive File:
+      position:
+        x: 640
+        "y": 140
+      tempMetlId: 2632098
+    Retry Main File Transfer:
+      position:
+        x: 280
+        "y": 100
+      tempMetlId: 1508445
+    Locate Main File (Iterator):
+      position:
+        x: 280
+        "y": 100
+      tempMetlId: 1508447
+  notes:
+    "1508351":
+      position:
+        x: 590
+        "y": 270
+      size:
+        height: 157
+        width: 524
+      theme: "red"
+      content: "**File Not Found in SFTP**"
+    "1508401":
+      position:
+        x: 1190
+        "y": 80
+      size:
+        height: 170
+        width: 607
+      theme: "green"
+      content: ""
+    "1508406":
+      position:
+        x: 590
+        "y": 90
+      size:
+        height: 142
+        width: 521
+      theme: "yellow"
+      content: ""
+    "1508407":
+      position:
+        x: 220
+        "y": 70
+      size:
+        height: 180
+        width: 168
+      theme: "yellow"
+      content: ""
+    "1508414":
+      position:
+        x: 1200
+        "y": -80
+      size:
+        height: 118
+        width: 597
+      theme: "red"
+      content: ""
+    "1508415":
+      position:
+        x: 1200
+        "y": -240
+      size:
+        height: 121
+        width: 589
+      theme: "green"
+      content: ""
